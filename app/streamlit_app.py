@@ -42,7 +42,7 @@ def setup(real, bs, n_cal, fpr, use_c2st, seed):
     thr = {k: float(np.quantile(v, 1 - fpr)) for k, v in cs.items()}
     tfeats = trigger_features(draw(atk, bs, rng), 8, seed)
     clean = draw(atk, bs, rng); cm = fit_rf(clean, seed)
-    base_rec, _, _ = downstream(clean, test, seed, cm)
+    base_rec, _, _, _ = downstream(clean, test, seed, cm)
     return dict(ref=ref, dets=dets, cs=cs, thr=thr, atk=atk, test=test, tfeats=tfeats, cm=cm, base_rec=base_rec,
                 n_train=len(train))
 
@@ -54,16 +54,19 @@ if run:
     rng = np.random.default_rng(int(seed) * 1000 + 7)
     clean_b = draw(S["atk"], bs, rng); bad = ATTACKS[attack](clean_b, budget, rng, feats=S["tfeats"])
     changed = int((bad.values != clean_b.values).any(axis=1).sum())
-    rec, asr, asr_c = downstream(bad, S["test"], int(seed), S["cm"])
+    rec, asr, asr_c, asr0 = downstream(bad, S["test"], int(seed), S["cm"],
+                                   ctrl_train=clean_b if attack.startswith("backdoor") else None)
     rows = []
     for k, f in S["dets"].items():
         s = float(f(S["ref"], bad)); t = S["thr"][k]
         rows.append(dict(detector=k, score=s, threshold=t, ratio=s / t if t else np.nan, alarm=s > t))
     r = pd.DataFrame(rows)
-    c1, c2, c3, c4 = st.columns(4)
+    c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("Rows modified", f"{changed:,}", f"{changed/bs:.2%} of batch", delta_color="off")
     c2.metric("Attack-class recall drop", f"{S['base_rec'] - rec:+.3f}", help="Downstream model trained on this batch vs a clean one")
     c3.metric("Backdoor success (ASR)", "n/a" if np.isnan(asr) else f"{asr:.2f}", help="Triggered test attacks classified benign")
+    c5.metric("ASR control (unpoisoned model)", "n/a" if np.isnan(asr0) else f"{asr0:.2f}",
+              help="Same triggered inputs, model trained on this batch BEFORE poisoning. ASR minus this = effect of the poison.")
     c4.metric("ASR (conditional)", "n/a" if np.isnan(asr_c) else f"{asr_c:.2f}", help="Only attacks the clean model got right")
     n_alarm = int(r.alarm.sum())
     (st.error if n_alarm == 0 and (asr == asr and asr > 0.5 or S['base_rec'] - rec > 0.02) else st.info if n_alarm == 0 else st.success)(

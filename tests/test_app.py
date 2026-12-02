@@ -8,4 +8,4 @@ def test_app_runs_and_scores_synthetic():
     at.sidebar.radio[0].set_value("Synthetic (smoke test only)").run()
     at.sidebar.button[0].click().run()
     assert not at.exception, at.exception
-    assert len(at.metric) == 4 and len(at.dataframe) >= 1
+    assert len(at.metric) == 5 and len(at.dataframe) >= 1
