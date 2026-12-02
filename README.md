@@ -38,3 +38,6 @@ alarm rates with Wilson 95% CIs; backdoor ASR unconditional and conditional (att
 ## Roadmap
 1. Baselines (done) 2. Your detector (lineage-aware / multivariate) 3. Adaptive attacker
 4. Second dataset (CIC-IDS2017) 5. Time-to-detect on a batch stream 6. Write-up + failure analysis
+
+## License
+Code: MIT (see `LICENSE`). The UNSW-NB15 dataset is **not** covered by this license and is not included; follow its own terms.
