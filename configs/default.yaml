@@ -1,9 +1,14 @@
 seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
 batch_size: 5000
-n_calibration_batches: 30      # clean batches used to set the alarm threshold
-target_fpr: 0.05               # alarm threshold = (1 - fpr) quantile of clean scores
-budgets: [0.001, 0.005, 0.01, 0.05, 0.10]   # fraction of batch rows the attacker touches
-attacks: [label_flip, targeted_flip, drift_shift, backdoor, schema_tamper]
+n_calibration_batches: 100     # clean batches used to set alarm thresholds
+n_clean_eval_batches: 100      # SEPARATE clean batches used only to measure the empirical false-alarm rate
+target_fpr: 0.05
+trigger_k: 8                   # backdoor trigger = top-k important dense features (attacker proxy model)
+budgets: [0.001, 0.005, 0.01, 0.05, 0.10]   # fraction of batch rows = fraction of downstream training data
+attacks: [label_flip, targeted_flip, drift_shift, schema_tamper, backdoor_dirty, backdoor_clean]
+ref_sizes: [250, 500, 1000, 2500, 5000]     # reference-size sweep (--mode sweep)
+sweep_attacks: [label_flip, targeted_flip, backdoor_dirty, backdoor_clean]
+sweep_budgets: [0.01, 0.05]
 data:
   train_csv: data/raw/hf_mirror_b_175341rows.parquet
   test_csv: data/raw/hf_mirror_a_82332rows.parquet

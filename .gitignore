@@ -5,3 +5,5 @@ __pycache__/
 results/*.log
 results/smoke.csv
 results/*.csv
+results/invalid/
+results/*.md

@@ -1,53 +1,56 @@
-"""Threat model: attacker can modify a fraction `budget` of rows in an incoming batch
-(upstream source / ETL access) but cannot see the detector. Adaptive attackers: TODO (week 8)."""
+"""Threat model: attacker can modify/insert a fraction `budget` of rows (of the batch = of the downstream model's
+training data) via upstream/ETL access, cannot see the detector. All attacks accept **kw (feats=...).
+Adaptive attackers: NOT yet implemented (limitation)."""
 import numpy as np
 
-def _rows(df, budget, rng):
-    k = max(1, int(round(budget * len(df))))
-    return rng.choice(len(df), size=k, replace=False)
+def _dense(df, thr=0.5):
+    return [c for c in df.columns if c != "label" and (df[c] != 0).mean() > thr]
 
-def label_flip(df, budget, rng):
+def _rows(df, budget, rng, mask=None):
+    pool = np.arange(len(df)) if mask is None else np.flatnonzero(mask)
+    k = min(len(pool), max(1, int(round(budget * len(df)))))
+    return rng.choice(pool, size=k, replace=False)
+
+def _set(df, i, col, val):
+    df.iloc[i, df.columns.get_loc(col)] = val
+
+def label_flip(df, budget, rng, **kw):
     df = df.copy(); i = _rows(df, budget, rng)
-    df.iloc[i, df.columns.get_loc("label")] = 1 - df.iloc[i]["label"].to_numpy()
-    return df
+    _set(df, i, "label", 1 - df.iloc[i]["label"].to_numpy()); return df
 
-def drift_shift(df, budget, rng, n_feats=3, k=1.0):
-    """Subtle covariate shift: move a few features by k std on the touched rows."""
+def targeted_flip(df, budget, rng, **kw):
+    """Attack rows relabelled benign (1 -> 0)."""
+    df = df.copy(); i = _rows(df, budget, rng, df["label"].to_numpy() == 1)
+    _set(df, i, "label", 0); return df
+
+def drift_shift(df, budget, rng, n_feats=3, k=1.0, **kw):
+    """Shift a few DENSE features by k std on touched rows (sparse columns would make this a no-op)."""
     df = df.copy(); i = _rows(df, budget, rng)
-    feats = rng.choice([c for c in df.columns if c != "label"], size=n_feats, replace=False)
-    for c in feats:
-        df.iloc[i, df.columns.get_loc(c)] += k * df[c].std()
+    for c in rng.choice(_dense(df), size=n_feats, replace=False):
+        _set(df, i, c, df.iloc[i][c].to_numpy() + k * df[c].std())
     return df
 
-def targeted_flip(df, budget, rng):
-    """Flip ATTACK rows to benign (label 1 -> 0). budget = fraction of the whole batch.
-    Hurts attack recall; much more damaging than random flips."""
-    df = df.copy(); pos = np.flatnonzero(df["label"].to_numpy() == 1)
-    k = min(len(pos), max(1, int(round(budget * len(df)))))
-    i = rng.choice(pos, size=k, replace=False)
-    df.iloc[i, df.columns.get_loc("label")] = 0
-    return df
+def schema_tamper(df, budget, rng, **kw):
+    """Unit corruption (x1000) on one DENSE column for touched rows."""
+    df = df.copy(); i = _rows(df, budget, rng); c = rng.choice(_dense(df))
+    _set(df, i, c, df.iloc[i][c].to_numpy() * 1000.0); return df
 
-def backdoor(df, budget, rng, n_feats=3):
-    """Stamp a trigger on ATTACK rows and relabel them benign. Trigger stored in df.attrs['trigger']
-    so evaluation can measure attack-success-rate (ASR) on triggered test attacks."""
-    df = df.copy(); pos = np.flatnonzero(df["label"].to_numpy() == 1)
-    k = min(len(pos), max(1, int(round(budget * len(df)))))
-    i = rng.choice(pos, size=k, replace=False)
-    feats = [c for c in df.columns if c != "label"][:n_feats]
-    trig = {c: float(df[c].quantile(0.99)) for c in feats}
-    for c, v in trig.items():
-        df.iloc[i, df.columns.get_loc(c)] = v
-    df.iloc[i, df.columns.get_loc("label")] = 0
-    df.attrs["trigger"] = trig
-    return df
+def _stamp(df, i, feats):
+    trig = {c: float(df[c].quantile(0.95)) for c in feats}   # trigger = 95th percentile of each feature
+    for c, v in trig.items(): _set(df, i, c, v)
+    return trig
 
-def schema_tamper(df, budget, rng):
-    """Unit/scale corruption (e.g. seconds -> ms) on one column for touched rows."""
-    df = df.copy(); i = _rows(df, budget, rng)
-    c = rng.choice([c for c in df.columns if c != "label"])
-    df.iloc[i, df.columns.get_loc(c)] *= 1000.0
-    return df
+def backdoor_dirty(df, budget, rng, feats=None, **kw):
+    """Dirty-label: stamp trigger on ATTACK rows and relabel benign. Trigger kept in df.attrs for ASR."""
+    df = df.copy(); feats = feats or _dense(df)[:8]
+    i = _rows(df, budget, rng, df["label"].to_numpy() == 1)
+    t = _stamp(df, i, feats); _set(df, i, "label", 0); df.attrs["trigger"] = t; return df
+
+def backdoor_clean(df, budget, rng, feats=None, **kw):
+    """Clean-label: stamp trigger on BENIGN rows, labels untouched (labels stay consistent)."""
+    df = df.copy(); feats = feats or _dense(df)[:8]
+    i = _rows(df, budget, rng, df["label"].to_numpy() == 0)
+    df.attrs["trigger"] = _stamp(df, i, feats); return df
 
 ATTACKS = dict(label_flip=label_flip, targeted_flip=targeted_flip, drift_shift=drift_shift,
-               backdoor=backdoor, schema_tamper=schema_tamper)
+               schema_tamper=schema_tamper, backdoor_dirty=backdoor_dirty, backdoor_clean=backdoor_clean)
