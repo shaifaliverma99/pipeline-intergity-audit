@@ -23,26 +23,30 @@ def trigger_features(df, k, seed):
     imp = dict(zip(X.columns, m.feature_importances_))
     return sorted(dense, key=lambda c: -imp[c])[:k]
 
-def downstream(train, test, seed, clean_model):
+def downstream(train, test, seed, clean_model, ctrl_train=None):
     Xtr, ytr = split_xy(train); Xte, yte = split_xy(test)
     m = RandomForestClassifier(100, random_state=seed, n_jobs=-1).fit(Xtr, ytr)
     recall = float(((m.predict(Xte) == 1) & (yte == 1)).sum() / max(1, (yte == 1).sum()))
-    asr = asr_cond = float("nan"); trig = train.attrs.get("trigger")
+    asr = asr_cond = asr_ctrl = float("nan"); trig = train.attrs.get("trigger")
     if trig:
         Xa = Xte[yte == 1].copy(); ok = clean_model.predict(Xa) == 1      # attacks the clean model gets right
         for c, v in trig.items(): Xa[c] = v
         miss = m.predict(Xa) == 0
         asr, asr_cond = float(miss.mean()), float(miss[ok].mean()) if ok.any() else float("nan")
-    return recall, asr, asr_cond
+        if ctrl_train is not None:      # CONTROL: model trained on the same batch BEFORE poisoning, same triggered inputs
+            asr_ctrl = float((fit_rf(ctrl_train, seed).predict(Xa) == 0).mean())
+    return recall, asr, asr_cond, asr_ctrl
 
 def pools(train, rng, bs):
+    """Reference pool and ONE shared stream pool. Calibration, clean-eval and attack batches are independent random
+    batches from the SAME stream pool (they overlap in rows). Separate cal/eval pools were tried first and
+    miscalibrated badly: batch ~ 1/3 of pool, so pool-to-pool offsets rival batch noise (measured FPR 17-20% for
+    KS/PSI/label_prior vs 5% target; 4.7-5.1% with a shared stream). Shuffle first: the source file is ordered."""
     sh = train.iloc[rng.permutation(len(train))].reset_index(drop=True); h = len(sh) // 2
-    ref_pool, s = sh.iloc[:h], sh.iloc[h:].reset_index(drop=True); t = len(s) // 3
-    cal, ev, atk = s.iloc[:t], s.iloc[t:2*t].reset_index(drop=True), s.iloc[2*t:3*t].reset_index(drop=True)
-    for n, p in dict(ref=ref_pool, cal=cal, eval=ev, atk=atk).items():
-        assert len(p) >= 2 * bs, f"{n} pool too small ({len(p)}) for batch_size {bs}"
-        assert abs(p["label"].mean() - sh["label"].mean()) < 0.03, f"{n} pool label rate is biased: split invalid"
-    return ref_pool, cal.reset_index(drop=True), ev, atk
+    ref_pool, stream = sh.iloc[:h].reset_index(drop=True), sh.iloc[h:].reset_index(drop=True)
+    assert len(ref_pool) >= 2 * bs and len(stream) >= 3 * bs, "pools too small for this batch size"
+    assert abs(ref_pool["label"].mean() - stream["label"].mean()) < 0.03, "reference/stream label rates differ: split invalid"
+    return ref_pool, stream, stream, stream      # (ref, cal, eval, attacker)
 
 def scores(dets, ref, pool, n, bs, rng):
     out = {k: [] for k in dets}
@@ -69,13 +73,14 @@ def main(cfg, train, test, out):
             rows.append(dict(seed=seed, attack="none", budget=0.0, **alarms(dets, ref, draw(ev, bs, rng), thr, thr_u)))
         tfeats = trigger_features(draw(atk, bs, rng), cfg["trigger_k"], seed)
         clean_batch = draw(atk, bs, rng); clean_model = fit_rf(clean_batch, seed)
-        base_rec, _, _ = downstream(clean_batch, test, seed, clean_model)
+        base_rec, _, _, _ = downstream(clean_batch, test, seed, clean_model)
         for name in cfg["attacks"]:
             for bud in cfg["budgets"]:
-                b = ATTACKS[name](draw(atk, bs, rng), bud, rng, feats=tfeats)
-                rec, asr, asr_c = downstream(b, test, seed, clean_model)
-                rows.append(dict(seed=seed, attack=name, budget=bud, recall_drop=base_rec - rec,
-                                 backdoor_asr=asr, backdoor_asr_cond=asr_c, **alarms(dets, ref, b, thr, thr_u)))
+                raw = draw(atk, bs, rng); b = ATTACKS[name](raw, bud, rng, feats=tfeats)   # attacks copy: raw stays clean
+                rec, asr, asr_c, asr0 = downstream(b, test, seed, clean_model,
+                                                   ctrl_train=raw if name.startswith("backdoor") else None)
+                rows.append(dict(seed=seed, attack=name, budget=bud, recall_drop=base_rec - rec, backdoor_asr=asr,
+                                 backdoor_asr_cond=asr_c, backdoor_asr_ctrl=asr0, **alarms(dets, ref, b, thr, thr_u)))
         print(f"seed {seed} done", flush=True)
     pd.DataFrame(rows).to_csv(out, index=False)
 
@@ -89,6 +94,10 @@ def sweep(cfg, train, test, out):
             dets = {m: RefModelDetector(ref, m, seed) for m in ("err", "hc")}
             cs = scores(dets, ref, cal, cfg["n_calibration_batches"], bs, rng)
             thr = {k: np.quantile(v, 1 - cfg["target_fpr"]) for k, v in cs.items()}
+            for _ in range(cfg["n_clean_eval_batches"]):                      # false-alarm check per reference size
+                b = draw(ev, bs, rng)
+                rows.append(dict(seed=seed, ref_size=size, attack="none", budget=0.0,
+                                 **{f"alarm_{k}": int(f(ref, b) > thr[k]) for k, f in dets.items()}))
             for name in cfg["sweep_attacks"]:
                 for bud in cfg["sweep_budgets"]:
                     b = ATTACKS[name](draw(atk, bs, rng), bud, rng, feats=tfeats)

@@ -31,7 +31,11 @@ One click is one anecdote; the evaluation below is the evidence.
     python -m src.eval.run --mode sweep --out results/sweep.csv   # reference-size sweep
     python -m src.eval.summarize results/main.csv results/summary.md
     pytest -q tests
-Design: reference / calibration / clean-eval / attacker pools are disjoint and shuffled (the source file is ordered);
+Design: the reference pool is disjoint from the stream; calibration, clean-eval and attack batches are independent
+random batches from ONE shared stream pool (they overlap in rows). Separate pools were tried and miscalibrated
+(measured false-alarm rate 17-20% for KS/PSI/label_prior vs 5% target; ~5% with a shared stream; 3-seed diagnostic).
+Data is shuffled first because the source file is ordered. Backdoor ASR is reported with a control: the ASR of a model
+trained on the same batch before poisoning;
 thresholds from 100 clean batches at 5% target FPR; empirical FPR measured on 100 separate clean batches;
 alarm rates with Wilson 95% CIs; backdoor ASR unconditional and conditional (attacks the clean model gets right).
 

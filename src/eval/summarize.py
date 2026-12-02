@@ -20,11 +20,11 @@ def main(csv, out):
         L.append("\n(batches within a seed share a reference, so these CIs are optimistic.)\n")
     a = df[df.attack != "none"]
     for atk, g in a.groupby("attack", sort=False):
-        L += [f"## {atk}", "", "| budget | " + " | ".join(["recall_drop", "ASR", "ASR_cond"] + [c[6:] for c in alarm]) + " |",
-              "|" + "---|" * (4 + len(alarm))]
+        L += [f"## {atk}", "", "| budget | " + " | ".join(["recall_drop", "ASR", "ASR_cond", "ASR_ctrl(unpoisoned)"] + [c[6:] for c in alarm]) + " |",
+              "|" + "---|" * (5 + len(alarm))]
         for bud, h in g.groupby("budget"):
             cells = []
-            for m in ["recall_drop", "backdoor_asr", "backdoor_asr_cond"]:
+            for m in ["recall_drop", "backdoor_asr", "backdoor_asr_cond", "backdoor_asr_ctrl"]:
                 if m in h and h[m].notna().any(): cells.append(f"{h[m].mean():.2f}+-{h[m].std():.2f}")
                 else: cells.append("-")
             for c in alarm:
