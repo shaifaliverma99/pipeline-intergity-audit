@@ -45,6 +45,11 @@ trained on the same batch before poisoning;
 thresholds from 100 clean batches at 5% target FPR; empirical FPR measured on 100 separate clean batches;
 alarm rates with Wilson 95% CIs; backdoor ASR unconditional and conditional (attacks the clean model gets right).
 
+## Results files
+`results/v4_main.csv`, `results/v4_sweep.csv` and `results/v4_summary.md` are the final runs behind the paper
+(10 seeds, unofficial mirror data, so not verified on the official files). Rebuild the paper tables with
+`python paper/make_tables.py results/v4_main.csv results/v4_sweep.csv paper/tables`. Other files in `results/` are gitignored.
+
 ## Roadmap
 1. Baselines (done) 2. Your detector (lineage-aware / multivariate) 3. Adaptive attacker
 4. Second dataset (CIC-IDS2017) 5. Time-to-detect on a batch stream 6. Write-up + failure analysis
