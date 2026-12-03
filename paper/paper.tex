@@ -1,5 +1,6 @@
 \documentclass[conference]{IEEEtran}
 \usepackage{cite,amsmath,graphicx,booktabs,array,url,textcomp,xcolor}
+\graphicspath{{figs/}}
 \usepackage[hidelinks]{hyperref}
 \input{tables/n.tex}
 % DRAFT MARKER: remove \todo{...} blocks once the final run is written up.
@@ -20,6 +21,8 @@ anomaly detection, backdoor attack, data poisoning, intrusion detection, pipelin
 \section{Introduction}
 Machine-learning intrusion detectors are retrained on data collected by pipelines that ingest, clean and aggregate traffic records. An attacker with write access to part of that pipeline can change a small fraction of the records and thereby bias or backdoor the next model. The one defence we found in the closest work acts on the trained model, after the damage is done. We ask a different question: can a monitor placed in front of training flag a poisoned incoming batch, at a false-alarm rate fixed in advance?
 
+The question matters for two reasons. First, poisoning does not need a break-in at the model. Carlini et al.\ \cite{carlini2023} argue that poisoning web-scale training sets is practical, and in a flow-based intrusion system the data often come from sensors, collectors and cleaning scripts owned by different teams. Second, a poisoned model can look healthy. Our backdoors leave clean-test recall almost unchanged, so the usual check after retraining says nothing. A monitor in front of training is cheap to run, but it is only useful if it rarely cries wolf. Network defenders pay for every false alarm, a point Sommer and Paxson \cite{sommer2010} make about machine learning in intrusion detection in general. That is why we fix the false-alarm rate first and then ask what each detector can catch.
+
 Earlier work shows that such poisoning is cheap and quiet. Bachl et al.\ \cite{bachl2019} backdoor flow classifiers on UNSW-NB15 and CIC-IDS-2017 by changing one header field of attack flows, and report that several standard neural-network defences did not remove the backdoor; their own defence prunes trees of a random forest after training and uses a held-out validation set. Severi et al.\ \cite{severi2023} insert clean-label triggers into aggregated flow features and report high attack success at poisoning rates of 1\% or less with small changes in clean F1; they evaluate no defence beyond an isolation-forest check of trigger stealth. Among the papers we could read, none evaluated \emph{batch-level} detection of poisoned data at a controlled false-alarm rate. Our literature search was not systematic, so this describes what we found and is not proof that no such study exists.
 
 \textbf{Contributions.} (i)~An open harness with six poisoning attacks, eight batch-level detectors (including a union), thresholds set on clean batches, and the false-alarm rate measured on separate clean batches rather than assumed. (ii)~A calibration pitfall we hit and measured: calibrating on one finite pool and testing on another made several detectors alarm far above their target rate (Section~\ref{sec:calib}). (iii)~A control for backdoor attack success: the same triggered inputs scored by a model trained on the same batch before poisoning. (iv)~Results on UNSW-NB15 over \nseeds{} seeds with confidence intervals.
@@ -27,15 +30,30 @@ Earlier work shows that such poisoning is cheap and quiet. Bachl et al.\ \cite{b
 \textbf{What we do not claim.} None of the detectors is new. We do not claim robustness against an adaptive attacker, results on the official dataset files, or deployment readiness.
 
 \section{Related Work}
-\emph{Poisoning and backdoors in network classifiers.} Bachl et al.\ \cite{bachl2019} and Severi et al.\ \cite{severi2023} are the closest studies; they are summarised above. Bachl et al.\ study the attack and a model-side defence; Severi et al.\ study the attack. Neither measures the alarm rate of a data-side monitor on clean batches.
+\emph{Poisoning and backdoors.} Biggio et al.\ \cite{biggio2012} showed that crafted training points can raise the test error of a support vector machine. Gu et al.\ \cite{gu2017} showed that a backdoored network can behave normally on ordinary inputs and misbehave when a trigger is present, and Chen et al.\ \cite{chen2017} reported that a small number of poisoned samples can plant such a backdoor without any access to the training procedure. Two surveys organise this literature: Goldblum et al.\ \cite{goldblum2023} give a taxonomy of poisoning and backdoor threat models, and Cin\`a et al.\ \cite{cina2023} review more than a hundred papers, mostly on computer vision. We use their vocabulary: a \emph{dirty-label} attack changes labels, a \emph{clean-label} attack does not.
 
-\emph{Detectors we use.} We use standard tools: per-feature Kolmogorov--Smirnov statistics, the population stability index, an isolation forest \cite{liu2008}, a classifier two-sample test \cite{lopezpaz2017}, and a random forest \cite{breiman2001} trained on a trusted reference batch. Our contribution is their comparison under one calibration protocol, not the tools.
+\emph{Network classifiers.} Bachl et al.\ \cite{bachl2019} and Severi et al.\ \cite{severi2023} are the closest studies; they are summarised in Section~I. Bachl et al.\ study the attack and a model-side defence; Severi et al.\ study the attack. Neither measures the alarm rate of a data-side monitor on clean batches.
 
-\emph{Data.} UNSW-NB15 \cite{moustafa2015,moustafa2016,moustafa2019,moustafa2017,sarhan2021,unswpage} is a public intrusion dataset.
+\emph{Defences that look at data or representations.} Cretu et al.\ \cite{cretu2008} clean the training data of anomaly sensors by building several models on slices of the data and letting them vote on suspicious parts. Tran et al.\ \cite{tran2018} look for a trace of backdoored examples in the covariance spectrum of a trained network's learned features. Steinhardt et al.\ \cite{steinhardt2017} analyse the worst case for defenders that remove outliers and then train. These methods work on the training set or on a trained model. We study a related but different step: a pre-training check on each incoming batch, compared with a trusted reference, at a calibrated false-alarm rate.
+
+\emph{Shift detection.} Rabanser et al.\ \cite{rabanser2019} compare ways to detect dataset shift and find that two-sample tests on reduced representations work well. Poisoning is not natural shift, but a batch-level monitor faces the same statistical problem. Our C2ST follows Lopez-Paz and Oquab \cite{lopezpaz2017}, and our other detectors are standard: per-feature Kolmogorov--Smirnov statistics, the population stability index, an isolation forest \cite{liu2008}, and a random forest \cite{breiman2001} trained on a trusted reference batch. Our contribution is their comparison under one calibration protocol, not the tools.
+
+\emph{Data and evaluation practice.} Arp et al.\ \cite{arp2022} reviewed 30 security papers and found pitfalls in how machine learning is evaluated, which motivates our habit of measuring the false-alarm rate on separate clean batches. Engelen et al.\ \cite{engelen2021} found errors in traffic generation, flow construction and labelling in CICIDS2017 and relabelled over 20\% of its traffic traces, a reminder that dataset details matter. UNSW-NB15 \cite{moustafa2015,moustafa2016,moustafa2019,moustafa2017,sarhan2021} is a public intrusion dataset; the five works cited here are the ones its owners ask users to cite.
 
 \section{Threat Model and Method}
 \subsection{Threat model}
 The pipeline receives batches of $n{=}5000$ labelled records. The attacker can modify a fraction $b$ (the budget) of the rows of an incoming batch, which is also the fraction of the downstream model's training data. The attacker does not see the detector. The defender holds a trusted, labelled \emph{reference batch} and a history of clean batches. The downstream model is a random forest \cite{breiman2001} trained on the incoming batch.
+
+\subsection{Problem statement}
+Let $R$ be the trusted reference batch and $B$ an incoming batch of $n$ rows. A detector returns a score $d(R,B)$, and a larger value means $B$ looks more suspicious. Given $K$ clean calibration batches $B_1,\dots,B_K$ drawn from the same stream, the alarm threshold is
+\begin{equation}
+\tau=\mathrm{Quantile}_{1-\alpha}\bigl(d(R,B_1),\dots,d(R,B_K)\bigr),
+\end{equation}
+and the monitor raises an alarm on $B$ if $d(R,B)>\tau$. Two quantities are then measured: the false-alarm rate $\Pr[d(R,B)>\tau]$ on further clean batches, which should be close to $\alpha$, and the detection rate on poisoned batches. A monitor is only meaningful if the first is under control before the second is read. The attack success rate is
+\begin{equation}
+\mathrm{ASR}=\frac{\bigl|\{x\in\mathcal{A}:\, f(\mathrm{trig}(x))=\text{benign}\}\bigr|}{|\mathcal{A}|},
+\end{equation}
+where $\mathcal{A}$ is the set of attack-class test rows, $f$ is the downstream model and $\mathrm{trig}$ applies the trigger.
 
 \subsection{Attacks}
 Six attacks touch $b\in\{0.1,0.5,1,5,10\}\%$ of rows. \emph{Random flip} flips the label of random rows. \emph{Targeted flip} relabels attack rows as benign. \emph{Drift} shifts three dense features by one standard deviation. \emph{Schema} multiplies one dense feature by 1000. \emph{Backdoor (dirty)} stamps a trigger on attack rows and relabels them benign. \emph{Backdoor (clean)} stamps the same trigger on benign rows and leaves labels unchanged. The trigger sets the eight most important dense features, ranked by a proxy model trained on attacker-side data, to their 95th-percentile values. Dense means more than half of the entries are non-zero; sparse columns would make some attacks no-ops.
@@ -58,6 +76,9 @@ We use UNSW-NB15 from an \emph{unofficial} Hugging Face mirror (36 columns, agai
 \subsection{Protocol}
 For each of \nseeds{} seeds the training data are shuffled and halved into a reference pool and a stream pool. The reference batch (5000 rows) comes from the reference pool. Calibration, clean-evaluation and attacked batches are independent random batches from the stream pool; they overlap in rows. In total \nclean{} clean batches (100 per seed) were scored to measure false-alarm rates. The reference-size sweep varies the reference from 250 to 5000 rows for the two reference-model detectors, and also measures their false-alarm rate.
 
+\subsection{Implementation details}
+The downstream model and the reference model are random forests with 100 trees (scikit-learn defaults otherwise). The isolation forest has 100 trees. C2ST samples up to 2000 rows from the reference and from the batch, trains a random forest of 50 trees with maximum depth 6, and scores it by three-fold cross-validated AUC. The population stability index uses ten bins cut at reference quantiles. Each seed fixes the shuffle, the reference batch, the draws of batches and the random forests. Ordinal-encoded categorical columns (protocol, service, state) are treated as numbers.
+
 \subsection{Implementation}
 Python with scikit-learn \cite{pedregosa2011}; CPU only. Code, configuration and tests are at \url{https://github.com/shaifaliverma99/pipeline-intergity-audit} (MIT licence); the commit used is stated in the repository.
 
@@ -66,7 +87,7 @@ Python with scikit-learn \cite{pedregosa2011}; CPU only. Code, configuration and
 Table~\ref{tab:fpr} shows measured false-alarm rates of 4.0\% to 7.5\% against the 5\% target. The intervals of six of the eight detectors include 5\%. C2ST (7.5\%) and the union (6.5\%) are somewhat above; the union's excess is consistent with C2ST's own, since a union calibrated at one third of the target per member controls the combined rate only if every member holds its own. The intervals are optimistic because batches within a seed share one reference.
 
 \subsection{Backdoor damage}
-Both backdoors reach an attack success rate (ASR) of 1.00 at budgets of 0.5\% and above (Table~\ref{tab:bd}). The control model, trained on the same batch before poisoning, classifies only 0.07 to 0.09 of the triggered attacks as benign, so the effect comes from the poisoned rows and not from the trigger values alone. At 0.1\% (five rows of 5000), ASR is $0.73\pm0.14$ for the dirty-label and $0.58\pm0.12$ for the clean-label backdoor. For either backdoor, recall on clean test data changes by at most 0.02 in either direction at any budget, so a check on clean performance would not reveal the poisoning.
+Both backdoors reach an attack success rate (ASR) of 1.00 at budgets of 0.5\% and above (Table~\ref{tab:bd} and Fig.~\ref{fig:bd}a). The control model, trained on the same batch before poisoning, classifies only 0.07 to 0.09 of the triggered attacks as benign, so the effect comes from the poisoned rows and not from the trigger values alone. At 0.1\% (five rows of 5000), ASR is $0.73\pm0.14$ for the dirty-label and $0.58\pm0.12$ for the clean-label backdoor. For either backdoor, recall on clean test data changes by at most 0.02 in either direction at any budget, so a check on clean performance would not reveal the poisoning.
 
 \subsection{Detection}
 Table~\ref{tab:det} gives detection rates at 0.5\% and 1\%.
@@ -74,6 +95,11 @@ Table~\ref{tab:det} gives detection rates at 0.5\% and 1\%.
 \emph{Label-changing attacks were detected earlier by the reference-model detectors.} Ref-hc alarmed on targeted flips at a rate of 0.8 at 0.5\% and 1.0 at 1\%, where the recall drop is 0.01; the drop reaches 0.04 at 5\% and 0.11 at 10\%. So detection came before measurable damage. For random flips, Ref-err and Ref-hc reached 0.4 to 0.6 at 0.5\% to 1\% and 1.0 at 5\% and above. The label-prior detector alarmed on targeted flips from 5\% (1.0) but only at 0.4 at 1\%.
 \emph{Ref-hc depends on changed labels.} On the dirty-label backdoor it reached 0.7 to 0.8 at 5\% to 10\%; on the clean-label backdoor, where labels are untouched, it reached 0.1 to 0.2 at the same budgets and 0.0 to 0.1 at 1\% or less.
 \emph{Feature attacks were seen only at high budgets, and did no damage.} KS, PSI, C2ST and the union reached 0.8 to 1.0 on drift and schema attacks at 5\% and 0.0 to 0.3 at 1\% or less, while the reference-model detectors stayed at 0.2 or below. Neither attack changed recall by more than 0.01.
+
+\begin{figure*}[t]\centering
+\includegraphics[width=0.92\textwidth]{fig_backdoor.pdf}
+\caption{(a) Backdoor attack success against budget. The control is a model trained on the same batch before poisoning. (b) Detection rate on the clean-label backdoor for four detectors; the dotted line is the 5\% false-alarm target. Means over \nseeds{} seeds.}\label{fig:bd}
+\end{figure*}
 
 \subsection{Reference size}
 Reference size had no clear effect (Table~\ref{tab:sweep}). Measured false-alarm rates stayed between 3.3\% and 7.4\% at every size (1000 clean batches per size), the highest being Ref-err at 250 rows. At a 1\% budget, Ref-hc detected targeted flips at 0.8 with only 250 reference rows and at 1.0 with 5000. The other rates vary between 0.0 and 0.9 without a monotone trend, which with ten seeds ($\pm0.3$) we cannot tell from noise. The clean-label backdoor was not reliably detected at any size (Ref-err 0.2 to 0.6, Ref-hc 0.0 to 0.2).
@@ -98,8 +124,26 @@ Severi et al.\ \cite{severi2023} report attack success of up to 0.7 at 0.1\% and
 \input{tables/tab_sweep.tex}
 \end{table}
 
+\subsection{Where the detectors failed, and why we think so}
+\emph{Clean-label backdoor.} The poisoned rows are benign rows with extreme values on eight features and unchanged labels. A label check has nothing to compare, and a batch-wide statistic is diluted by the other 4950 rows at a 1\% budget. This is a hypothesis from the design of the attack and from Table~\ref{tab:det}; we did not run an ablation that separates the two effects.
+
+\emph{Dirty-label backdoor.} Ref-hc reached only 0.1 at 1\% while Ref-err reached 0.6. The relabelled rows are attack rows, so a reference model that sees the trigger values as unusual may be less confident about them; we did not inspect the reference model's probabilities, so this remains a guess.
+
+\emph{Feature attacks.} Drift and schema attacks produced no recall change above 0.01, so missing them at small budgets cost nothing in our setting. Whether a damaging feature attack exists that these detectors miss is open.
+
+\emph{Reference size.} The sweep shows no clear trend at ten seeds. It does not show that reference size is irrelevant, only that our experiment could not resolve it.
+
+\section{Discussion}
+\emph{What the results suggest.} A model-quality check is not enough: the backdoors changed clean recall by at most 0.02. Distribution tests were quiet at small budgets, which fits the idea that a few rows barely move a batch-wide statistic. Label-based checks against a trusted reference did better on attacks that change labels, because the changed rows disagree with a model built on trusted data. They did not help with the clean-label backdoor, because it leaves nothing for them to compare.
+
+\emph{Possible practice, not tested here.} These are our suggestions, and we did not evaluate them. Keep a small trusted labelled reference and refresh it under change control. Measure the false-alarm rate of each monitor on clean batches before relying on it, as in Section~\ref{sec:calib}. Treat a distribution alarm as a reason to look, not as proof. Do not use clean-test accuracy as the only gate before deployment. Anything stronger would need an adaptive attacker and real drift in the evaluation.
+
+\emph{Why a low false-alarm rate is hard to keep.} Calibrating on a separate pool raised three detectors from about 5\% to 17--20\% in our diagnostic. A monitor tuned on one period and used on another could do the same, so recalibration and measurement should be routine.
+
 \section{Limitations}
 (1) The dataset is an unofficial, de-duplicated mirror with 36 of the 45 official columns, and we did not compare it with the official files; the feature set, and so the trigger features and detector scores, may differ, and the results may not transfer. (2) The attacker is not adaptive: it does not know the detector, and an attacker who does could, for example, relabel only rows the reference model is unsure of. (3) Ref-err and Ref-hc need a trusted labelled reference, which many pipelines lack. (4) We designed both the attacks and the Ref detectors, so the comparison favours label-based detection on label-changing attacks. (5) The clean-label trigger is conspicuous (extreme values on eight features); a less conspicuous trigger may be harder to detect. (6) The shared-stream protocol has no real drift. (7) Ten seeds give wide intervals. (8) One dataset, one downstream model.
+
+\emph{Ethics.} The attacks are run on a public research dataset with open source code, and the trigger is simple. We do not describe a way around any named product. The harness is meant for defenders who want to test their own monitors.
 
 \section{Conclusion}
 On UNSW-NB15, a 0.5\% backdoor changes the downstream model without changing its clean recall, and none of the eight batch-level detectors alarmed reliably at that budget while holding false alarms near 5\%. Label-consistency checks against a trusted reference caught label-changing attacks at 1\% but not clean-label backdoors, and distribution tests caught backdoors only from 5\%, probably because our trigger is conspicuous. Open work is a less conspicuous trigger, an adaptive attacker, the official dataset files, and real drift in the stream.
