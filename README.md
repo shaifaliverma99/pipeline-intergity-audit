@@ -25,6 +25,12 @@ page (check license) into `data/raw/`.
 Pick an attack and budget, poison one batch, see each detector's score vs threshold, backdoor success and recall drop.
 One click is one anecdote; the evaluation below is the evidence.
 
+### Hosting on Streamlit Community Cloud
+Main file `app/streamlit_app.py`, dependencies from `requirements.txt`. If `data/raw/` is empty the app downloads the
+unofficial Hugging Face mirror at first start (to a temp dir; nothing is redistributed from this repo) and falls
+back to synthetic data if the download fails. The free tier has limited memory; if the app is killed, lower the
+batch size or turn off the C2ST detector in the sidebar.
+
 ## Evaluation
     python -m src.eval.run --synthetic                       # smoke test only, NOT results
     python -m src.eval.run --out results/main.csv            # 10 seeds (~90 min on CPU)

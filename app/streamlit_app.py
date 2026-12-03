@@ -10,7 +10,32 @@ from src.eval.run import pools, draw, scores, trigger_features, downstream, fit_
 
 st.set_page_config(page_title="Pipeline Integrity Audit", layout="wide")
 TRAIN, TEST = ROOT / "data/raw/hf_mirror_b_175341rows.parquet", ROOT / "data/raw/hf_mirror_a_82332rows.parquet"
-real_ok = TRAIN.exists() and TEST.exists()
+HF = "https://huggingface.co/datasets/wwydmanski/UNSW-NB15/resolve/main/"   # unofficial mirror, licence not stated
+
+
+@st.cache_resource(show_spinner="Downloading the UNSW-NB15 mirror (first start only)...")
+def ensure_data():
+    """Fetch the mirror when data/raw is empty (e.g. on a cloud host). Returns (train, test) or None.
+    load_unsw assigns train/test by row count, so the names below do not matter."""
+    if TRAIN.exists() and TEST.exists():
+        return TRAIN, TEST
+    import urllib.request, tempfile
+    d = pathlib.Path(tempfile.gettempdir()) / "unsw_mirror"; d.mkdir(exist_ok=True)
+    try:
+        out = []
+        for name in ("train.parquet", "test.parquet"):
+            f = d / name
+            if not f.exists():
+                urllib.request.urlretrieve(HF + name, f)
+            out.append(f)
+        return tuple(out)
+    except Exception:
+        return None
+
+
+_data = ensure_data()
+real_ok = _data is not None
+if real_ok: TRAIN, TEST = _data
 
 st.title("Pipeline Integrity Audit")
 st.caption("Can monitoring catch poisoned data *before* it reaches an intrusion-detection model? "
