@@ -102,20 +102,20 @@ Reference size had no clear effect (Table~\ref{tab:sweep}). Measured false-alarm
 \subsection{Relation to earlier studies}
 Severi et al.\ \cite{severi2023} report attack success of up to 0.7 at 0.1\% and 0.95 at 1\% for gradient-boosted trees on one dataset, with clean-F1 changes below 0.037. Our ASR of 0.58 to 0.73 at 0.1\% and 1.00 from 0.5\% has a similar shape, but datasets, models, triggers and ASR definitions differ, so the numbers are not directly comparable. We do not test model-side defences, so we cannot confirm or contradict Bachl et al.\ \cite{bachl2019}.
 
-\begin{table}[t]\centering\small
+\begin{table}[t]\centering\footnotesize\setlength{\tabcolsep}{8pt}
 \caption{Measured false-alarm rate on held-out clean batches (target 5\%).}\label{tab:fpr}
 \input{tables/tab_fpr.tex}
 \end{table}
-\begin{table}[t]\centering\small
-\caption{Backdoor damage: ASR with the unpoisoned-model control, and recall drop (mean$\pm$SD over seeds).}\label{tab:bd}
+\begin{table}[t]\centering\footnotesize\setlength{\tabcolsep}{5pt}
+\caption{Backdoor damage (mean$\pm$SD over seeds). Control ASR: model trained on the same batch before poisoning.}\label{tab:bd}
 \input{tables/tab_backdoor.tex}
 \end{table}
-\begin{table*}[t]\centering\small
+\begin{table*}[t]\centering\footnotesize
 \caption{Detection rate (share of seeds alarming) at budgets 0.5\% and 1\%. Bold: best in row. Wilson 95\% intervals are up to $\pm0.3$ wide.}\label{tab:det}
 \input{tables/tab_detect.tex}
 \end{table*}
-\begin{table}[t]\centering\small
-\caption{Reference-size sweep at 1\% budget, and false-alarm rate per reference size.}\label{tab:sweep}
+\begin{table}[t]\centering\footnotesize\setlength{\tabcolsep}{3.5pt}
+\caption{Detection rate at 1\% budget for each reference size (top), and false-alarm rate on clean batches (bottom).}\label{tab:sweep}
 \input{tables/tab_sweep.tex}
 \end{table}
 

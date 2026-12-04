@@ -11,7 +11,11 @@ def wilson(k, n, z=1.96):
     p = k / n; d = 1 + z * z / n; c = (p + z * z / (2 * n)) / d
     h = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d; return max(0, c - h), min(1, c + h)
 pct = lambda b: f"{b*100:g}\\%"
-def pm(x): x = x.dropna(); return "--" if len(x) == 0 else f"{x.mean():.2f}$\\pm${x.std():.2f}"
+def pm(x):
+    x = x.dropna()
+    if len(x) == 0: return "--"
+    m = f"{x.mean():.2f}".replace("-0.00", "0.00")
+    return f"{m}$\\pm${x.std():.2f}"
 
 # Table: measured false-alarm rate on held-out clean batches
 c = df[df.attack == "none"]; L = ["\\begin{tabular}{lcc}", "\\toprule", "Detector & False-alarm rate & 95\\% CI \\\\", "\\midrule"]
@@ -21,39 +25,45 @@ for k, n in DET:
 L += ["\\bottomrule", "\\end{tabular}"]; (out / "tab_fpr.tex").write_text("\n".join(L))
 n_clean = len(c)
 
-# Table: backdoor damage with unpoisoned-model control
-L = ["\\begin{tabular}{llccc}", "\\toprule", "Attack & Budget & ASR & ASR control & Recall drop \\\\", "\\midrule"]
+# Table: backdoor damage with unpoisoned-model control (grouped by attack type)
+GRP = {"backdoor_dirty": "Dirty-label backdoor", "backdoor_clean": "Clean-label backdoor"}
+L = ["\\begin{tabular}{@{}lccc@{}}", "\\toprule", "Budget & ASR & Control ASR & Recall drop \\\\", "\\midrule"]
 for a in ("backdoor_dirty", "backdoor_clean"):
+    L.append(f"\\multicolumn{{4}}{{@{{}}l}}{{\\emph{{{GRP[a]}}}}} \\\\")
     for b in (0.001, 0.005, 0.01, 0.05):
         g = df[(df.attack == a) & (np.isclose(df.budget, b))]
         ctrl = pm(g["backdoor_asr_ctrl"]) if "backdoor_asr_ctrl" in g else "--"
-        L.append(f"{ATK[a]} & {pct(b)} & {pm(g['backdoor_asr'])} & {ctrl} & {pm(g['recall_drop'])} \\\\")
+        L.append(f"\\quad {pct(b)} & {pm(g['backdoor_asr'])} & {ctrl} & {pm(g['recall_drop'])} \\\\")
     if a == "backdoor_dirty": L.append("\\midrule")
 L += ["\\bottomrule", "\\end{tabular}"]; (out / "tab_backdoor.tex").write_text("\n".join(L))
 
 # Table: detection rate by attack at budgets 0.5% and 1% (bold = row maximum)
+NAME = {"label_flip": "Random flip", "targeted_flip": "Targeted flip", "drift_shift": "Drift", "schema_tamper": "Schema",
+        "backdoor_dirty": "Backdoor (dirty)", "backdoor_clean": "Backdoor (clean)"}
 L = ["\\begin{tabular}{llcccccccc}", "\\toprule", "Attack & Budget & " + " & ".join(n for _, n in DET) + " \\\\", "\\midrule"]
-for a in ATK:
-    for b in (0.005, 0.01):
+for ai, a in enumerate(ATK):
+    for bi, b in enumerate((0.005, 0.01)):
         g = df[(df.attack == a) & (np.isclose(df.budget, b))]
         v = [g[f"alarm_{k}"].mean() for k, _ in DET]; m = max(v)
         cells = [(f"\\textbf{{{x:.1f}}}" if np.isclose(x, m) else f"{x:.1f}") for x in v]
-        L.append(f"{ATK[a]} & {pct(b)} & " + " & ".join(cells) + " \\\\")
-    L.append("\\addlinespace")
+        L.append(f"{NAME[a] if bi == 0 else ''} & {pct(b)} & " + " & ".join(cells) + " \\\\")
+    if ai < len(ATK) - 1: L.append("\\midrule")
 L += ["\\bottomrule", "\\end{tabular}"]; (out / "tab_detect.tex").write_text("\n".join(L))
 
 # Table: reference-size sweep at 1% budget, plus measured false-alarm rate per size
-sw = pd.read_csv(sweep_csv); sizes = sorted(sw.ref_size.unique())
-L = ["\\begin{tabular}{ll" + "c" * len(sizes) + "}", "\\toprule", "Attack & Detector & " + " & ".join(str(s) for s in sizes) + " \\\\", "\\midrule"]
+sw = pd.read_csv(sweep_csv); sizes = sorted(sw.ref_size.unique()); nc = len(sizes)
+L = ["\\begin{tabular}{@{}ll" + "c" * nc + "@{}}", "\\toprule",
+     f" & & \\multicolumn{{{nc}}}{{c}}{{Reference size (rows)}} \\\\", f"\\cmidrule(l){{3-{2+nc}}}",
+     "Attack & Detector & " + " & ".join(str(s_) for s_ in sizes) + " \\\\", "\\midrule"]
 for a in ("label_flip", "targeted_flip", "backdoor_dirty", "backdoor_clean"):
-    for k, n in (("err", "Ref-err"), ("hc", "Ref-hc")):
-        v = [sw[(sw.attack == a) & np.isclose(sw.budget, 0.01) & (sw.ref_size == s)][f"alarm_{k}"].mean() for s in sizes]
-        L.append(f"{ATK[a]} & {n} & " + " & ".join(f"{x:.1f}" for x in v) + " \\\\")
+    for i2, (k, n) in enumerate((("err", "Ref-err"), ("hc", "Ref-hc"))):
+        v = [sw[(sw.attack == a) & np.isclose(sw.budget, 0.01) & (sw.ref_size == s_)][f"alarm_{k}"].mean() for s_ in sizes]
+        L.append(f"{NAME[a] if i2 == 0 else ''} & {n} & " + " & ".join(f"{x:.1f}" for x in v) + " \\\\")
 L.append("\\midrule")
 if (sw.attack == "none").any():
-    for k, n in (("err", "Ref-err"), ("hc", "Ref-hc")):
-        v = [sw[(sw.attack == "none") & (sw.ref_size == s)][f"alarm_{k}"].mean() for s in sizes]
-        L.append(f"clean batches & {n} & " + " & ".join(f"{x:.3f}" for x in v) + " \\\\")
+    for i2, (k, n) in enumerate((("err", "Ref-err"), ("hc", "Ref-hc"))):
+        v = [sw[(sw.attack == "none") & (sw.ref_size == s_)][f"alarm_{k}"].mean() for s_ in sizes]
+        L.append(f"{'Clean (false alarms)' if i2 == 0 else ''} & {n} & " + " & ".join(f"{x:.3f}" for x in v) + " \\\\")
 L += ["\\bottomrule", "\\end{tabular}"]; (out / "tab_sweep.tex").write_text("\n".join(L))
 (out / "n.tex").write_text(f"\\newcommand{{\\nclean}}{{{n_clean}}}\\newcommand{{\\nseeds}}{{{df.seed.nunique()}}}\n")
 print("wrote tables to", out)
